@@ -33,21 +33,25 @@ func terminalBundleID() string {
 
 // platformNotify sends a desktop notification. On macOS it prefers
 // terminal-notifier so a click on the notification activates the terminal
-// window. When the terminal cannot be identified, or terminal-notifier is
-// missing, it falls back to beeep.
+// window. The terminal's bundle identifier is passed as -sender so the
+// notification is attributed to an app macOS already allows; without it
+// modern macOS silently drops notifications from unidentified CLI senders.
+// When the terminal cannot be identified, or terminal-notifier is missing
+// or fails, it falls back to beeep (osascript).
 func platformNotify(title, message string, icon any) error {
-	tn, err := exec.LookPath("terminal-notifier")
-	if err != nil {
-		return beeep.Notify(title, message, icon)
-	}
-
-	args := []string{"-title", title, "-message", message, "-group", "SkyNet"}
 	if id := terminalBundleID(); id != "" {
-		args = append(args, "-activate", id)
+		if tn, err := exec.LookPath("terminal-notifier"); err == nil {
+			args := []string{
+				"-title", title,
+				"-message", message,
+				"-group", "SkyNet",
+				"-sender", id,
+				"-activate", id,
+			}
+			if err := exec.Command(tn, args...).Run(); err == nil {
+				return nil
+			}
+		}
 	}
-
-	if err := exec.Command(tn, args...).Run(); err != nil {
-		return beeep.Notify(title, message, icon)
-	}
-	return nil
+	return beeep.Notify(title, message, icon)
 }

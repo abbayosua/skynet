@@ -1,4 +1,4 @@
-//go:build !(darwin || linux || windows) || arm || 386 || ios || android
+//go:build !((linux && (amd64 || arm64)) || (darwin && (amd64 || arm64)) || (windows && amd64))
 
 package model
 
