@@ -308,6 +308,63 @@ type Options struct {
 	TaskPlanner               *TaskPlanner     `json:"task_planner,omitempty" jsonschema:"description=Task planner with todo enforcement"`
 	BackgroundAgent           *BackgroundAgent `json:"background_agent,omitempty" jsonschema:"description=Background agent execution settings"`
 	TokenEfficiency           *TokenEfficiency `json:"token_efficiency,omitempty" jsonschema:"description=Token efficiency and caching settings"`
+	Advisor                   *Advisor         `json:"advisor,omitempty" jsonschema:"description=External advisor CLI settings used by the opencode-advise command"`
+}
+
+const (
+	defaultAdvisorCommand        = "opencode-lite"
+	defaultAdvisorTimeoutSeconds = 180
+	defaultAdvisorMaxPromptChars = 50000
+)
+
+var defaultAdvisorArgs = []string{
+	"run",
+	"--pure",
+	"--format",
+	"json",
+	"--agent",
+	"plan",
+	"--auto",
+}
+
+// Advisor controls the external CLI used by the opencode-advise command.
+type Advisor struct {
+	Command        string   `json:"command,omitempty" jsonschema:"description=Advisor CLI executable,default=opencode-lite"`
+	Args           []string `json:"args,omitempty" jsonschema:"description=Arguments passed before the prompt. Defaults to run --pure --format json --agent plan --auto."`
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty" jsonschema:"description=Advisor CLI timeout in seconds,default=180"`
+	MaxPromptChars int      `json:"max_prompt_chars,omitempty" jsonschema:"description=Maximum transcript characters sent to the advisor,default=50000"`
+}
+
+// CommandOrDefault returns the configured advisor executable or the
+// built-in default.
+func (a Advisor) CommandOrDefault() string {
+	return cmp.Or(a.Command, defaultAdvisorCommand)
+}
+
+// ArgsOrDefault returns a copy of the configured arguments or the built-in
+// default arguments.
+func (a Advisor) ArgsOrDefault() []string {
+	if len(a.Args) == 0 {
+		return slices.Clone(defaultAdvisorArgs)
+	}
+	return slices.Clone(a.Args)
+}
+
+// Timeout returns the configured advisor timeout.
+func (a Advisor) Timeout() time.Duration {
+	seconds := a.TimeoutSeconds
+	if seconds <= 0 {
+		seconds = defaultAdvisorTimeoutSeconds
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+// MaxPrompt returns the configured transcript character limit.
+func (a Advisor) MaxPrompt() int {
+	if a.MaxPromptChars <= 0 {
+		return defaultAdvisorMaxPromptChars
+	}
+	return a.MaxPromptChars
 }
 
 type RalphLoop struct {

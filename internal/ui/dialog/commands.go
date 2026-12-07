@@ -557,6 +557,10 @@ func (c *Commands) defaultCommands() []*CommandItem {
 	// Add scheduler.
 	commands = append(commands, NewCommandItem(c.com.Styles, "scheduler", "Scheduled Jobs", "", ActionOpenDialog{SchedulerID}))
 
+	if c.hasSession {
+		commands = append(commands, NewCommandItem(c.com.Styles, "opencode_advise", "opencode-advise", "", ActionOpenDialog{DialogID: AdviseID}))
+	}
+
 	commands = append(commands,
 		NewCommandItem(c.com.Styles, "toggle_yolo", "Toggle Yolo Mode", "", ActionToggleYoloMode{}),
 		NewCommandItem(c.com.Styles, "toggle_help", "Toggle Help", "ctrl+g", ActionToggleHelp{}),

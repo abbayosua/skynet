@@ -3,6 +3,34 @@
   "$id": "https://github.com/abbayosua/skynet/internal/config/config",
   "$ref": "#/$defs/Config",
   "$defs": {
+    "Advisor": {
+      "properties": {
+        "command": {
+          "type": "string",
+          "description": "Advisor CLI executable",
+          "default": "opencode-lite"
+        },
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Arguments passed before the prompt. Defaults to run --pure --format json --agent plan --auto."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "description": "Advisor CLI timeout in seconds",
+          "default": 180
+        },
+        "max_prompt_chars": {
+          "type": "integer",
+          "description": "Maximum transcript characters sent to the advisor",
+          "default": 50000
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "Attribution": {
       "properties": {
         "trailer_style": {
@@ -447,10 +475,10 @@
           "description": "Enable debug logging for LSP servers",
           "default": false
         },
-        "disable_auto_summarize": {
+        "enable_auto_summarize": {
           "type": "boolean",
-          "description": "Disable automatic conversation summarization",
-          "default": true
+          "description": "Enable automatic conversation summarization",
+          "default": false
         },
         "answer_short": {
           "type": "boolean",
@@ -558,6 +586,10 @@
         "token_efficiency": {
           "$ref": "#/$defs/TokenEfficiency",
           "description": "Token efficiency and caching settings"
+        },
+        "advisor": {
+          "$ref": "#/$defs/Advisor",
+          "description": "External advisor CLI settings used by the opencode-advise command"
         }
       },
       "additionalProperties": false,

@@ -1977,6 +1977,31 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 			}
 			return util.NewInfoMsg("Answer Short prompt updated")
 		})
+	case dialog.ActionAdvise:
+		m.dialog.CloseFrontDialog()
+		if m.session.ID == "" {
+			cmds = append(cmds, util.ReportError(errors.New("no active session")))
+			break
+		}
+		if m.com.Workspace.AgentIsSessionBusy(m.session.ID) {
+			cmds = append(cmds, util.ReportError(errors.New("agent is busy - wait for the current task to finish")))
+			break
+		}
+		question := msg.Question
+		sessionID := m.session.ID
+		cmds = append(cmds, func() tea.Msg {
+			return util.NewInfoMsg("Consulting opencode-lite advisor...")
+		})
+		cmds = append(cmds, func() tea.Msg {
+			ctx := context.Background()
+			if err := m.com.Workspace.AgentAdvise(ctx, sessionID, question); err != nil {
+				return util.InfoMsg{
+					Type: util.InfoTypeError,
+					Msg:  fmt.Sprintf("opencode-advise: %v", err),
+				}
+			}
+			return util.NewInfoMsg("Advisor response added to chat")
+		})
 	case dialog.ActionAutopilot:
 		m.dialog.CloseFrontDialog()
 		if m.com.Workspace.AgentIsSessionBusy(m.session.ID) {
@@ -2393,10 +2418,6 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 			case key.Matches(msg, m.keyMap.Editor.Escape):
 				cmd := m.handleHistoryEscape(msg)
 				if cmd != nil {
-					cmds = append(cmds, cmd)
-				}
-			case key.Matches(msg, m.keyMap.Editor.Commands) && m.textarea.Value() == "":
-				if cmd := m.openCommandsDialog(); cmd != nil {
 					cmds = append(cmds, cmd)
 				}
 			default:
@@ -3578,6 +3599,26 @@ func (m *UI) refreshStyles() {
 
 // sendMessage sends a message with the given content and attachments.
 func (m *UI) sendMessage(content string, attachments ...message.Attachment) tea.Cmd {
+	// UI-only slash commands must work even when no session or agent is ready.
+	if name, _, ok := commands.ParseSlash(content); ok {
+		switch name {
+		case "quit", "exit":
+			return m.openQuitDialog()
+		case "new":
+			return m.newSession()
+		case "sessions":
+			return m.openSessionsDialog()
+		case "models":
+			return m.openModelsDialog()
+		case "commands":
+			return m.openCommandsDialog()
+		case "help":
+			m.status.ToggleHelp()
+			m.updateLayoutAndSize()
+			return nil
+		}
+	}
+
 	if !m.com.Workspace.AgentIsReady() {
 		return util.ReportError(fmt.Errorf("coder agent is not initialized"))
 	}
@@ -3598,28 +3639,35 @@ func (m *UI) sendMessage(content string, attachments ...message.Attachment) tea.
 		m.setState(uiChat, m.focus)
 	}
 
-	// "/autopilot <goal>" runs the goal-driven autopilot loop in the
-	// current session instead of sending a normal message.
-	if goal, ok := strings.CutPrefix(content, "/autopilot "); ok {
-		goal = strings.TrimSpace(goal)
-		if goal == "" {
-			return util.ReportError(fmt.Errorf("usage: /autopilot <goal>"))
-		}
-		sessionID := m.session.ID
-		if m.com.Workspace.AgentIsSessionBusy(sessionID) {
-			return util.ReportError(fmt.Errorf("agent is busy - wait for the current task to finish"))
-		}
-		return func() tea.Msg {
-			ctx := context.Background()
-			if err := m.com.Workspace.AgentAutoPilot(ctx, sessionID, goal, 0); err != nil &&
-				!errors.Is(err, context.Canceled) {
-				return util.InfoMsg{
-					Type: util.InfoTypeError,
-					Msg:  fmt.Sprintf("autopilot: %v", err),
-				}
+	// Slash commands run a built-in action, a custom command, or a skill
+	// instead of sending the raw prompt to the agent.
+	if name, args, ok := commands.ParseSlash(content); ok {
+		if name == "autopilot" {
+			if args == "" {
+				return util.ReportError(fmt.Errorf("usage: /autopilot <goal>"))
 			}
-			return nil
+			sessionID := m.session.ID
+			if m.com.Workspace.AgentIsSessionBusy(sessionID) {
+				return util.ReportError(fmt.Errorf("agent is busy - wait for the current task to finish"))
+			}
+			return func() tea.Msg {
+				ctx := context.Background()
+				if err := m.com.Workspace.AgentAutoPilot(ctx, sessionID, args, 0); err != nil &&
+					!errors.Is(err, context.Canceled) {
+					return util.InfoMsg{
+						Type: util.InfoTypeError,
+						Msg:  fmt.Sprintf("autopilot: %v", err),
+					}
+				}
+				return nil
+			}
 		}
+
+		invocation, ok := commands.ResolveSlash(content, m.customCommands, m.slashSkillRefs())
+		if !ok {
+			return util.ReportError(fmt.Errorf("unknown command: /%s", name))
+		}
+		content = invocation.Content
 	}
 
 	ctx := context.Background()
@@ -3744,6 +3792,10 @@ func (m *UI) openDialog(id string) tea.Cmd {
 		if cmd := m.openAutopilotDialog(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
+	case dialog.AdviseID:
+		if cmd := m.openAdviseDialog(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 	default:
 		// Unknown dialog
 		break
@@ -3852,6 +3904,18 @@ func (m *UI) openAutopilotDialog() tea.Cmd {
 	}
 
 	dia, cmd := dialog.NewAutopilot(m.com)
+	m.dialog.OpenDialog(dia)
+	return cmd
+}
+
+// openAdviseDialog opens the opencode-advise focus input dialog.
+func (m *UI) openAdviseDialog() tea.Cmd {
+	if m.dialog.ContainsDialog(dialog.AdviseID) {
+		m.dialog.BringToFront(dialog.AdviseID)
+		return nil
+	}
+
+	dia, cmd := dialog.NewAdvise(m.com)
 	m.dialog.OpenDialog(dia)
 	return cmd
 }

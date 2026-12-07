@@ -101,6 +101,13 @@ func (w *AppWorkspace) AgentRun(ctx context.Context, sessionID, prompt string, a
 	return err
 }
 
+func (w *AppWorkspace) AgentAdvise(ctx context.Context, sessionID, question string) error {
+	if w.app.AgentCoordinator == nil {
+		return errors.New("agent coordinator not initialized")
+	}
+	return w.app.AgentCoordinator.Advise(ctx, sessionID, question)
+}
+
 // AgentAutoPilot runs the goal-driven autopilot loop in an existing
 // session. Progress streams to the session as regular messages, so the
 // TUI renders it without any special handling.

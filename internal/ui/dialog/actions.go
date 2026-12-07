@@ -78,6 +78,10 @@ type (
 		Goal     string
 		MaxSteps int
 	}
+	// ActionAdvise asks the external advisor CLI for feedback on the session.
+	ActionAdvise struct {
+		Question string
+	}
 	ActionSummarize struct {
 		SessionID string
 	}
