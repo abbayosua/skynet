@@ -53,6 +53,7 @@ type MessageInfo struct {
 type PartInfo struct {
 	Type             string `json:"type"`
 	Text             string `json:"text,omitempty"`
+	HTML             string `json:"html,omitempty"`
 	Thinking         string `json:"thinking,omitempty"`
 	Signature        string `json:"signature,omitempty"`
 	StartedAt        int64  `json:"started_at,omitempty"`
@@ -131,7 +132,12 @@ func messageInfoFrom(m message.Message) MessageInfo {
 		switch v := p.(type) {
 		case message.TextContent:
 			text, truncated := truncateText(v.Text, maxTextPartBytes)
-			info.Parts = append(info.Parts, PartInfo{Type: "text", Text: text, Truncated: truncated})
+			info.Parts = append(info.Parts, PartInfo{
+				Type:      "text",
+				Text:      text,
+				HTML:      renderMarkdown(text),
+				Truncated: truncated,
+			})
 		case message.ReasoningContent:
 			text, truncated := truncateText(v.Thinking, maxTextPartBytes)
 			info.Parts = append(info.Parts, PartInfo{

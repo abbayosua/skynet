@@ -364,7 +364,7 @@
   function renderPart(part) {
     switch (part.type) {
       case "text":
-        return renderText(part.text, part.truncated);
+        return renderText(part);
       case "reasoning":
         return renderDetails("Reasoning", part.thinking, part.truncated);
       case "tool_call":
@@ -382,12 +382,20 @@
     }
   }
 
-  function renderText(text, truncated) {
+  function renderText(part) {
     const node = document.createElement("div");
     node.className = "text";
-    node.textContent = text || "";
-    if (truncated) {
-      node.textContent += "\n\n[truncated]";
+    if (part.html) {
+      node.classList.add("markdown");
+      node.innerHTML = part.html;
+    } else {
+      node.textContent = part.text || "";
+    }
+    if (part.truncated) {
+      const note = document.createElement("span");
+      note.className = "truncated-note";
+      note.textContent = "[truncated]";
+      node.append(note);
     }
     return node;
   }
