@@ -56,6 +56,7 @@ func init() {
 	rootCmd.Flags().BoolP("help", "h", false, "Help")
 	rootCmd.Flags().BoolP("yolo", "y", false, "Automatically accept all permissions (dangerous mode)")
 	rootCmd.Flags().StringP("telegram", "t", "", "Telegram bot token for chat mirroring (bound to the session, never persisted)")
+	rootCmd.Flags().Int("web", 0, "Serve a loopback web mirror on the given port")
 
 	rootCmd.Flags().StringP("session", "s", "", "Continue a previous session by ID")
 	rootCmd.Flags().BoolP("continue", "C", false, "Continue the most recent session")
@@ -106,6 +107,9 @@ skynet --session {session-id}
 
 # Continue the most recent session
 skynet --continue
+
+# Mirror the current session in a local web UI
+skynet --web 8776
   `,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		sessionID, _ := cmd.Flags().GetString("session")
@@ -114,6 +118,13 @@ skynet --continue
 		// Fallback to env if flag is empty.
 		if telegramToken == "" {
 			telegramToken = os.Getenv("SKYNET_TELEGRAM_TOKEN")
+		}
+		webPort, _ := cmd.Flags().GetInt("web")
+		if webPort < 0 || webPort > 65535 {
+			return fmt.Errorf("web port must be between 1 and 65535")
+		}
+		if webPort > 0 && useClientServer() {
+			return errors.New("web mirror requires local mode; --web is not supported in client/server mode")
 		}
 
 		ws, cleanup, err := setupWorkspaceWithProgressBar(cmd)
@@ -133,7 +144,7 @@ skynet --continue
 		event.AppInitialized()
 
 		com := common.DefaultCommon(ws)
-		model := ui.New(com, sessionID, continueLast, telegramToken)
+		model := ui.New(com, sessionID, continueLast, telegramToken, webPort)
 
 		var env uv.Environ = os.Environ()
 		program := tea.NewProgram(

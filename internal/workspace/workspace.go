@@ -166,6 +166,13 @@ type Workspace interface {
 	TelegramSetThinking(sessionID string, on bool) bool
 	TelegramSetStream(sessionID string, on bool) bool
 	TelegramSetSubagents(sessionID string, on bool) bool
+
+	// Web mirror runtime management. The server listens on loopback and
+	// follows the active session.
+	WebServerStart(port int) (string, error)
+	WebServerStop()
+	WebServerRetarget(sessionID string)
+	WebServerActive() bool
 }
 
 // TelegramBotInfo holds saved bot info exposed to the UI.

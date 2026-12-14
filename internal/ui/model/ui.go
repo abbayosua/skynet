@@ -60,6 +60,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/editor"
 	xstrings "github.com/charmbracelet/x/exp/strings"
+	"github.com/pkg/browser"
 )
 
 // MouseScrollThreshold defines how many lines to scroll the chat when a mouse
@@ -178,6 +179,10 @@ type UI struct {
 	// telegramToken, when non-empty, starts a Telegram mirror bot bound to
 	// the first session that becomes active. It is held in memory only.
 	telegramToken string
+
+	// webPort, when non-zero, starts a loopback web mirror for the active
+	// session.
+	webPort int
 
 	// pendingPermission holds the most recent permission request awaiting a
 	// decision, so it can also be answered from Telegram via /approve.
@@ -305,7 +310,7 @@ type UI struct {
 }
 
 // New creates a new instance of the [UI] model.
-func New(com *common.Common, initialSessionID string, continueLast bool, telegramToken string) *UI {
+func New(com *common.Common, initialSessionID string, continueLast bool, telegramToken string, webPort int) *UI {
 	// Editor components
 	ta := textarea.New()
 	ta.SetStyles(com.Styles.Editor.Textarea)
@@ -367,6 +372,7 @@ func New(com *common.Common, initialSessionID string, continueLast bool, telegra
 		initialSessionID:    initialSessionID,
 		continueLastSession: continueLast,
 		telegramToken:       telegramToken,
+		webPort:             webPort,
 		skillStates:         skills.GetLatestStates(),
 	}
 
@@ -416,6 +422,11 @@ func (m *UI) Init() tea.Cmd {
 	cmds = append(cmds, m.loadCustomCommands())
 	// load prompt history async
 	cmds = append(cmds, m.loadPromptHistory())
+	// start the web mirror before loading the initial session so the
+	// browser can connect and wait for it.
+	if cmd := m.startWebServer(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
 	// load initial session if specified
 	if cmd := m.loadInitialSession(); cmd != nil {
 		cmds = append(cmds, cmd)
@@ -424,6 +435,22 @@ func (m *UI) Init() tea.Cmd {
 		cmds = append(cmds, m.fetchHyperCredits())
 	}
 	return tea.Batch(cmds...)
+}
+
+func (m *UI) startWebServer() tea.Cmd {
+	if m.webPort <= 0 {
+		return nil
+	}
+	return func() tea.Msg {
+		url, err := m.com.Workspace.WebServerStart(m.webPort)
+		if err != nil {
+			return util.ReportError(err)()
+		}
+		if err := browser.OpenURL(url); err != nil {
+			slog.Warn("Failed to open web mirror in browser", "error", err)
+		}
+		return util.NewInfoMsg("Web mirror: " + url)
+	}
 }
 
 // loadInitialSession loads the initial session if one was specified on startup.
@@ -561,9 +588,11 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.setState(uiChat, m.focus)
 		m.session = msg.session
-		// Keep the Telegram bot bound to the session the user is viewing.
+		// Keep the Telegram bot and web mirror bound to the session the
+		// user is viewing.
 		if m.session != nil {
 			m.com.Workspace.TelegramBotRetarget(m.session.ID)
+			m.com.Workspace.WebServerRetarget(m.session.ID)
 		}
 		m.pendingPermission = nil
 		// Start the Telegram mirror bot supplied via --telegram once a
@@ -4070,6 +4099,13 @@ func (m *UI) openPermissionsDialog(perm permission.PermissionRequest) tea.Cmd {
 
 // handlePermissionNotification updates tool items when permission state changes.
 func (m *UI) handlePermissionNotification(notification permission.PermissionNotification) {
+	if (notification.Granted || notification.Denied) &&
+		m.pendingPermission != nil &&
+		m.pendingPermission.ToolCallID == notification.ToolCallID {
+		m.pendingPermission = nil
+		m.dialog.CloseDialog(dialog.PermissionsID)
+	}
+
 	toolItem := m.chat.MessageItem(notification.ToolCallID)
 	if toolItem == nil {
 		return

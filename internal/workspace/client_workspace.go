@@ -614,6 +614,20 @@ func (w *ClientWorkspace) TelegramSetStream(sessionID string, on bool) bool { re
 
 func (w *ClientWorkspace) TelegramSetSubagents(sessionID string, on bool) bool { return false }
 
+func (w *ClientWorkspace) WebServerStart(port int) (string, error) {
+	return "", errors.New("web mirroring not supported in client mode")
+}
+
+func (w *ClientWorkspace) WebServerStop() {
+}
+
+func (w *ClientWorkspace) WebServerRetarget(sessionID string) {
+}
+
+func (w *ClientWorkspace) WebServerActive() bool {
+	return false
+}
+
 // translateEvent converts proto-typed SSE events into the domain types
 // that the TUI's Update() method expects.
 func translateEvent(ev any) tea.Msg {

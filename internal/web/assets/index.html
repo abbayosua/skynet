@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Skynet</title>
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="identity">
+      <div class="brand">SKYNET</div>
+      <div id="session-title" class="session-title">Waiting for session...</div>
+    </div>
+    <div class="topmeta">
+      <span id="connection" class="pill pill-warn">connecting</span>
+      <span id="model" class="pill hidden"></span>
+      <span id="provider" class="pill hidden"></span>
+      <span id="cwd" class="pill hidden"></span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section id="messages" class="messages" aria-live="polite"></section>
+
+    <aside class="sidebar">
+      <section class="panel">
+        <h2>Status</h2>
+        <div id="agent-status" class="status">idle</div>
+        <div id="todo-list" class="todos"></div>
+      </section>
+
+      <section id="permission-panel" class="panel hidden">
+        <h2>Permission</h2>
+        <div id="permissions"></div>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="composer">
+    <textarea id="prompt" rows="3" placeholder="Send a prompt..."></textarea>
+    <div class="composer-actions">
+      <button id="send" type="button">Send</button>
+      <button id="cancel" type="button" class="secondary">Cancel</button>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/assets/app.js"></script>
+</body>
+</html>

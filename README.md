@@ -156,6 +156,20 @@ Kamu juga bisa mengatur environment variable untuk provider yang didukung.
 | `AZURE_OPENAI_API_KEY`      | Azure OpenAI models (optional when using Entra ID) |
 | `AZURE_OPENAI_API_VERSION`  | Azure OpenAI models                                |
 
+### Web mirror
+
+Selain TUI, Skynet bisa menampilkan sesi aktif di browser lokal:
+
+```bash
+skynet --web 8776
+```
+
+Server hanya mendengarkan di `127.0.0.1` dan memakai token acak per proses,
+jadi tautan yang dibuka browser bersifat sementara. TUI tetap menjadi klien
+utama; browser mengikuti sesi yang sedang dibuka di TUI dan bisa melihat pesan,
+mengirim prompt, membatalkan agent, serta menyetujui atau menolak permission.
+Fitur ini hanya tersedia dalam mode lokal (bukan `SKYNET_CLIENT_SERVER=1`).
+
 ### Langganan
 
 Jika kamu lebih suka penggunaan berbasis langganan, berikut beberapa paket yang kompatibel dengan Skynet:

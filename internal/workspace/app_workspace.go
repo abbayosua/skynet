@@ -451,6 +451,22 @@ func (w *AppWorkspace) TelegramSetSubagents(sessionID string, on bool) bool {
 	return w.app.TelegramSetSubagents(sessionID, on)
 }
 
+func (w *AppWorkspace) WebServerStart(port int) (string, error) {
+	return w.app.StartWebServer(port)
+}
+
+func (w *AppWorkspace) WebServerStop() {
+	w.app.StopWebServer()
+}
+
+func (w *AppWorkspace) WebServerRetarget(sessionID string) {
+	w.app.RetargetWebServer(sessionID)
+}
+
+func (w *AppWorkspace) WebServerActive() bool {
+	return w.app.WebServerActive()
+}
+
 // App returns the underlying app.App instance.
 func (w *AppWorkspace) App() *app.App {
 	return w.app

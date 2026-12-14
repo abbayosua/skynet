@@ -88,6 +88,9 @@ type App struct {
 	telegramMu  sync.Mutex
 	telegramBot *telegramSession
 
+	webMu     sync.Mutex
+	webServer webMirror
+
 	Scheduler  *scheduler.Scheduler
 	tuiProgram *tea.Program
 }
@@ -1215,6 +1218,8 @@ func (app *App) Shutdown() {
 		tgSess.cancel()
 		tgSess.bot.Shutdown(2 * time.Second)
 	}
+
+	app.StopWebServer()
 
 	// Now run remaining cleanup tasks in parallel.
 	var wg sync.WaitGroup
