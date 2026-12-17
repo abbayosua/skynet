@@ -57,6 +57,8 @@ func init() {
 	rootCmd.Flags().BoolP("yolo", "y", false, "Automatically accept all permissions (dangerous mode)")
 	rootCmd.Flags().StringP("telegram", "t", "", "Telegram bot token for chat mirroring (bound to the session, never persisted)")
 	rootCmd.Flags().Int("web", 0, "Serve a loopback web mirror on the given port")
+	rootCmd.Flags().Bool("web-no-token", false, "Disable the web mirror token (loopback only; any local browser can access)")
+	rootCmd.Flags().Bool("web-no-browser", false, "Do not auto-open a browser for the web mirror (API-only use)")
 
 	rootCmd.Flags().StringP("session", "s", "", "Continue a previous session by ID")
 	rootCmd.Flags().BoolP("continue", "C", false, "Continue the most recent session")
@@ -120,6 +122,8 @@ skynet --web 8776
 			telegramToken = os.Getenv("SKYNET_TELEGRAM_TOKEN")
 		}
 		webPort, _ := cmd.Flags().GetInt("web")
+		webNoToken, _ := cmd.Flags().GetBool("web-no-token")
+		webNoBrowser, _ := cmd.Flags().GetBool("web-no-browser")
 		if webPort < 0 || webPort > 65535 {
 			return fmt.Errorf("web port must be between 1 and 65535")
 		}
@@ -144,7 +148,7 @@ skynet --web 8776
 		event.AppInitialized()
 
 		com := common.DefaultCommon(ws)
-		model := ui.New(com, sessionID, continueLast, telegramToken, webPort)
+		model := ui.New(com, sessionID, continueLast, telegramToken, webPort, webNoToken, webNoBrowser)
 
 		var env uv.Environ = os.Environ()
 		program := tea.NewProgram(

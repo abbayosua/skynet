@@ -15,14 +15,15 @@ const (
 )
 
 type State struct {
-	Session     *SessionInfo     `json:"session"`
-	Messages    []MessageInfo    `json:"messages"`
-	Permissions []PermissionInfo `json:"permissions"`
-	Busy        bool             `json:"busy"`
-	AgentReady  bool             `json:"agent_ready"`
-	Provider    string           `json:"provider,omitempty"`
-	Model       string           `json:"model,omitempty"`
-	WorkingDir  string           `json:"working_dir,omitempty"`
+	Session       *SessionInfo     `json:"session"`
+	Messages      []MessageInfo    `json:"messages"`
+	Permissions   []PermissionInfo `json:"permissions"`
+	Busy          bool             `json:"busy"`
+	AgentReady    bool             `json:"agent_ready"`
+	Provider      string           `json:"provider,omitempty"`
+	Model         string           `json:"model,omitempty"`
+	ContextWindow int64            `json:"context_window,omitempty"`
+	WorkingDir    string           `json:"working_dir,omitempty"`
 }
 
 type SessionInfo struct {

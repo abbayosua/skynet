@@ -17,6 +17,7 @@
     </div>
     <div class="topmeta">
       <span id="connection" class="pill pill-warn">connecting</span>
+      <span id="context" class="pill hidden"></span>
       <span id="model" class="pill hidden"></span>
       <span id="provider" class="pill hidden"></span>
       <span id="cwd" class="pill hidden"></span>
@@ -27,6 +28,12 @@
     <section id="messages" class="messages" aria-live="polite"></section>
 
     <aside class="sidebar">
+      <section class="panel">
+        <h2>Session</h2>
+        <select id="session-select" class="session-select" aria-label="Active session"></select>
+        <button id="new-session" class="secondary session-action" type="button">New session</button>
+      </section>
+
       <section class="panel">
         <h2>Status</h2>
         <div id="agent-status" class="status">idle</div>

@@ -9,6 +9,7 @@
     agentReady: false,
     provider: "",
     model: "",
+    contextWindow: 0,
     workingDir: "",
     agentStatus: "idle",
     connection: "connecting",
@@ -17,12 +18,15 @@
   const el = {
     sessionTitle: document.getElementById("session-title"),
     connection: document.getElementById("connection"),
+    context: document.getElementById("context"),
     model: document.getElementById("model"),
     provider: document.getElementById("provider"),
     cwd: document.getElementById("cwd"),
     messages: document.getElementById("messages"),
     agentStatus: document.getElementById("agent-status"),
     todos: document.getElementById("todo-list"),
+    sessionSelect: document.getElementById("session-select"),
+    newSession: document.getElementById("new-session"),
     permissionPanel: document.getElementById("permission-panel"),
     permissions: document.getElementById("permissions"),
     prompt: document.getElementById("prompt"),
@@ -35,7 +39,34 @@
   let eventSource = null;
   let loadingState = false;
   let loadStateQueued = false;
+  let loadStateSilent = false;
   let stateVersion = 0;
+  let lastStateSignature = "";
+  let lastEventAt = 0;
+
+  // Some proxies (e.g. Cloudflare quick tunnels) buffer Server-Sent Events
+  // until the origin closes the stream, so a live update never arrives and
+  // the connection looks stuck. The server sends a named ping every 5s;
+  // when no SSE event has arrived for a while, fall back to polling state.
+  const POLL_INTERVAL_MS = 3000;
+  const SSE_STALE_MS = 7000;
+
+  function noteSSEEvent() {
+    lastEventAt = Date.now();
+  }
+
+  function sseIsStale() {
+    return !lastEventAt || Date.now() - lastEventAt > SSE_STALE_MS;
+  }
+
+  function stateSignature(data) {
+    const text = JSON.stringify(data);
+    let hash = 0;
+    for (let i = 0; i < text.length; i++) {
+      hash = ((hash << 5) - hash + text.charCodeAt(i)) | 0;
+    }
+    return text.length + ":" + hash;
+  }
 
   function markStateChanged() {
     stateVersion++;
@@ -76,12 +107,15 @@
     return res.json();
   }
 
-  async function loadState() {
+  async function loadState(options) {
+    const silent = !!(options && options.silent);
     if (loadingState) {
       loadStateQueued = true;
+      loadStateSilent = loadStateSilent && silent;
       return;
     }
     loadingState = true;
+    loadStateSilent = silent;
     const version = stateVersion;
     try {
       const data = await api("/api/state");
@@ -89,11 +123,21 @@
         loadStateQueued = true;
         return;
       }
+      if (sseIsStale()) {
+        state.connection = "polling";
+      }
+      const signature = stateSignature(data);
+      if (signature === lastStateSignature) {
+        renderHeader();
+        return;
+      }
+      lastStateSignature = signature;
       state.session = data.session || null;
       state.busy = !!data.busy;
       state.agentReady = !!data.agent_ready;
       state.provider = data.provider || "";
       state.model = data.model || "";
+      state.contextWindow = data.context_window || 0;
       state.workingDir = data.working_dir || "";
 
       state.messages.clear();
@@ -107,12 +151,14 @@
 
       renderAll();
     } catch (err) {
-      showToast("Failed to load state: " + err.message);
+      if (!silent) {
+        showToast("Failed to load state: " + err.message);
+      }
     } finally {
       loadingState = false;
       if (loadStateQueued) {
         loadStateQueued = false;
-        loadState();
+        loadState({ silent: loadStateSilent });
       }
     }
   }
@@ -126,16 +172,27 @@
 
     eventSource = new EventSource("/api/events");
     eventSource.onopen = function () {
+      noteSSEEvent();
       state.connection = "live";
       renderHeader();
       loadState();
+      loadSessions();
     };
+    eventSource.onmessage = noteSSEEvent;
+    eventSource.addEventListener("ping", function () {
+      noteSSEEvent();
+      if (state.connection === "reconnecting" || state.connection === "polling") {
+        state.connection = "live";
+        renderHeader();
+      }
+    });
     eventSource.onerror = function () {
       state.connection = "reconnecting";
       renderHeader();
     };
 
     eventSource.addEventListener("session_changed", function () {
+      noteSSEEvent();
       markStateChanged();
       state.session = null;
       state.messages.clear();
@@ -144,9 +201,11 @@
       state.agentStatus = "waiting for session";
       renderAll();
       loadState();
+      loadSessions();
     });
 
     eventSource.addEventListener("session", function (event) {
+      noteSSEEvent();
       const data = parseEvent(event);
       if (!data || !data.session) {
         return;
@@ -155,11 +214,13 @@
       if (!state.session || state.session.id === data.session.id) {
         state.session = data.session;
       }
+      syncSessionOption(data.session);
       renderHeader();
       renderTodos();
     });
 
     eventSource.addEventListener("message", function (event) {
+      noteSSEEvent();
       const data = parseEvent(event);
       if (!data || !data.message) {
         return;
@@ -174,6 +235,7 @@
     });
 
     eventSource.addEventListener("agent", function (event) {
+      noteSSEEvent();
       const data = parseEvent(event);
       if (!data) {
         return;
@@ -196,6 +258,7 @@
     });
 
     eventSource.addEventListener("permission", function (event) {
+      noteSSEEvent();
       const data = parseEvent(event);
       if (!data || !data.request) {
         return;
@@ -206,6 +269,7 @@
     });
 
     eventSource.addEventListener("permission_resolved", function (event) {
+      noteSSEEvent();
       const data = parseEvent(event);
       if (!data) {
         return;
@@ -247,6 +311,7 @@
 
     setPill(el.model, state.model);
     setPill(el.provider, state.provider);
+    renderContext();
 
     if (state.workingDir) {
       el.cwd.textContent = state.workingDir;
@@ -266,6 +331,107 @@
     node.textContent = value;
     node.title = value;
     node.classList.remove("hidden");
+  }
+
+  function renderContext() {
+    const used = state.session
+      ? (state.session.prompt_tokens || 0) + (state.session.completion_tokens || 0)
+      : 0;
+    if (!state.contextWindow) {
+      el.context.classList.add("hidden");
+      return;
+    }
+    const percent = Math.min(100, Math.floor((used / state.contextWindow) * 100));
+    el.context.textContent = percent + "% context";
+    el.context.title =
+      formatTokenCount(used) + " / " + formatTokenCount(state.contextWindow) + " tokens";
+    el.context.classList.remove("hidden");
+    el.context.classList.toggle("pill-warn", percent >= 80);
+    el.context.classList.toggle("pill-danger", percent >= 95);
+  }
+
+  function formatTokenCount(value) {
+    if (value >= 1000000) {
+      return (value / 1000000).toFixed(value >= 10000000 ? 0 : 1) + "m";
+    }
+    if (value >= 1000) {
+      return (value / 1000).toFixed(value >= 100000 ? 0 : 1) + "k";
+    }
+    return String(value);
+  }
+
+  function sessionLabel(session) {
+    return session.title || "(untitled)";
+  }
+
+  function syncSessionOption(session) {
+    if (!session || !session.id) {
+      return;
+    }
+    const option = Array.from(el.sessionSelect.options).find(function (item) {
+      return item.value === session.id;
+    });
+    if (option) {
+      option.textContent = sessionLabel(session);
+      el.sessionSelect.value = session.id;
+    } else {
+      loadSessions();
+    }
+  }
+
+  async function loadSessions(options) {
+    try {
+      const data = await api("/api/sessions");
+      const sessions = data.sessions || [];
+      el.sessionSelect.replaceChildren();
+      sessions.forEach(function (session) {
+        const option = document.createElement("option");
+        option.value = session.id;
+        option.textContent = sessionLabel(session);
+        el.sessionSelect.append(option);
+      });
+      if (data.current_session_id) {
+        el.sessionSelect.value = data.current_session_id;
+      } else if (state.session) {
+        el.sessionSelect.value = state.session.id;
+      }
+      el.sessionSelect.disabled = sessions.length === 0;
+    } catch (err) {
+      if (!(options && options.silent)) {
+        showToast("Failed to load sessions: " + err.message);
+      }
+    }
+  }
+
+  async function selectSession() {
+    const sessionID = el.sessionSelect.value;
+    if (!sessionID || (state.session && sessionID === state.session.id)) {
+      return;
+    }
+    el.sessionSelect.disabled = true;
+    try {
+      await api("/api/sessions/" + encodeURIComponent(sessionID) + "/select", {
+        method: "POST",
+      });
+      showToast("Switching session...");
+    } catch (err) {
+      showToast("Switch failed: " + err.message);
+      await loadSessions();
+    } finally {
+      el.sessionSelect.disabled = false;
+    }
+  }
+
+  async function createSession() {
+    el.newSession.disabled = true;
+    try {
+      await api("/api/sessions", { method: "POST" });
+      showToast("Creating new session...");
+    } catch (err) {
+      showToast("Create failed: " + err.message);
+    } finally {
+      el.newSession.disabled = false;
+    }
   }
 
   function renderStatus() {
@@ -597,12 +763,22 @@
 
   el.send.addEventListener("click", sendPrompt);
   el.cancel.addEventListener("click", cancelAgent);
+  el.sessionSelect.addEventListener("change", selectSession);
+  el.newSession.addEventListener("click", createSession);
   el.prompt.addEventListener("keydown", function (event) {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
       sendPrompt();
     }
   });
+
+  window.setInterval(function () {
+    if (document.hidden || !sseIsStale()) {
+      return;
+    }
+    loadState({ silent: true });
+    loadSessions({ silent: true });
+  }, POLL_INTERVAL_MS);
 
   renderAll();
   loadState();

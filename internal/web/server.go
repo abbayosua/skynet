@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/abbayosua/skynet/internal/agent/notify"
@@ -31,7 +32,7 @@ const (
 	webCookieName     = "skynet_web_token"
 	maxRequestBody    = 1 << 20
 	eventBufferSize   = 256
-	heartbeatInterval = 15 * time.Second
+	heartbeatInterval = 5 * time.Second
 	shutdownTimeout   = 2 * time.Second
 )
 
@@ -43,7 +44,9 @@ type Server struct {
 	listener   net.Listener
 	httpServer *http.Server
 	mux        *http.ServeMux
+	noToken    bool
 	token      string
+	cookieName string
 	hub        *eventHub
 
 	ctx    context.Context
@@ -55,9 +58,13 @@ type Server struct {
 
 	pendingMu sync.Mutex
 	pending   map[string]permission.PermissionRequest
+
+	runsMu      sync.Mutex
+	runs        map[string]*v1Run
+	idempotency map[string]v1IdempotencyRecord
 }
 
-func Start(ctx context.Context, backend Backend, port int) (*Server, error) {
+func Start(ctx context.Context, backend Backend, port int, noToken bool) (*Server, error) {
 	if backend == nil {
 		return nil, errors.New("web: backend is nil")
 	}
@@ -65,15 +72,18 @@ func Start(ctx context.Context, backend Backend, port int) (*Server, error) {
 		return nil, fmt.Errorf("web: invalid port %d", port)
 	}
 
-	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	listener, err := listenLoopback(port)
 	if err != nil {
-		return nil, fmt.Errorf("web: listen on 127.0.0.1:%d: %w", port, err)
+		return nil, err
 	}
 
-	token, err := newToken()
-	if err != nil {
-		_ = listener.Close()
-		return nil, fmt.Errorf("web: generate token: %w", err)
+	var token string
+	if !noToken {
+		token, err = newToken()
+		if err != nil {
+			_ = listener.Close()
+			return nil, fmt.Errorf("web: generate token: %w", err)
+		}
 	}
 
 	assets, err := fs.Sub(assetsFS, "assets")
@@ -83,12 +93,16 @@ func Start(ctx context.Context, backend Backend, port int) (*Server, error) {
 	}
 
 	s := &Server{
-		backend:  backend,
-		listener: listener,
-		mux:      http.NewServeMux(),
-		token:    token,
-		hub:      newEventHub(),
-		pending:  make(map[string]permission.PermissionRequest),
+		backend:     backend,
+		listener:    listener,
+		mux:         http.NewServeMux(),
+		noToken:     noToken,
+		token:       token,
+		cookieName:  webCookieNameFor(listener.Addr()),
+		hub:         newEventHub(),
+		pending:     make(map[string]permission.PermissionRequest),
+		runs:        make(map[string]*v1Run),
+		idempotency: make(map[string]v1IdempotencyRecord),
 	}
 	s.httpServer = &http.Server{
 		Handler:           s,
@@ -101,11 +115,15 @@ func Start(ctx context.Context, backend Backend, port int) (*Server, error) {
 	s.mux.Handle("GET /assets/", fileServer)
 	s.mux.HandleFunc("GET /api/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
+	s.mux.HandleFunc("GET /api/sessions", s.handleSessions)
+	s.mux.HandleFunc("POST /api/sessions", s.handleCreateSession)
+	s.mux.HandleFunc("POST /api/sessions/{id}/select", s.handleSelectSession)
 	s.mux.HandleFunc("GET /api/events", s.handleEvents)
 	s.mux.HandleFunc("POST /api/prompt", s.handlePrompt)
 	s.mux.HandleFunc("POST /api/cancel", s.handleCancel)
 	s.mux.HandleFunc("POST /api/permissions/{id}", s.handlePermission)
 	s.mux.HandleFunc("GET /", s.handleIndex)
+	s.registerV1Routes()
 
 	s.wg.Add(2)
 	go func() {
@@ -123,18 +141,38 @@ func Start(ctx context.Context, backend Backend, port int) (*Server, error) {
 	return s, nil
 }
 
+func listenLoopback(port int) (net.Listener, error) {
+	for candidate := port; candidate <= 65535; candidate++ {
+		listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(candidate)))
+		if err == nil {
+			if candidate != port {
+				slog.Info("Web mirror port in use; using next available port", "requested_port", port, "port", candidate)
+			}
+			return listener, nil
+		}
+		if !errors.Is(err, syscall.EADDRINUSE) {
+			return nil, fmt.Errorf("web: listen on 127.0.0.1:%d: %w", candidate, err)
+		}
+		if candidate == 65535 {
+			return nil, fmt.Errorf("web: no available port at or above %d: %w", port, err)
+		}
+		slog.Warn("Web mirror port in use; trying next port", "port", candidate)
+	}
+	return nil, fmt.Errorf("web: no available port at or above %d", port)
+}
+
 func (s *Server) URL() string {
-	return "http://" + s.listener.Addr().String() + "/?token=" + url.QueryEscape(s.token)
+	base := "http://" + s.listener.Addr().String() + "/"
+	if s.noToken {
+		return base
+	}
+	return base + "?token=" + url.QueryEscape(s.token)
 }
 
 func (s *Server) SetTarget(sessionID string) {
 	s.targetMu.Lock()
 	s.target = sessionID
 	s.targetMu.Unlock()
-
-	s.pendingMu.Lock()
-	clear(s.pending)
-	s.pendingMu.Unlock()
 
 	s.hub.broadcast("session_changed", map[string]string{"session_id": sessionID})
 }
@@ -167,18 +205,25 @@ func (s *Server) Close() error {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'")
+	frameAncestors := "frame-ancestors 'none'"
+	if s.noToken {
+		// Tokenless mode is already open to anyone who can reach the port,
+		// so allow embedding in any frame.
+		frameAncestors = "frame-ancestors *"
+	} else {
+		w.Header().Set("X-Frame-Options", "DENY")
+	}
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'self'; "+frameAncestors+"; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'")
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Cache-Control", "no-store")
 	}
 
-	if !isLoopbackHost(r.Host) {
+	if !s.noToken && !isLoopbackHost(r.Host) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	if r.Method == http.MethodGet && r.URL.Path == "/" {
+	if !s.noToken && r.Method == http.MethodGet && r.URL.Path == "/" {
 		if token := r.URL.Query().Get("token"); token != "" {
 			if !s.validToken(token) {
 				http.Error(w, "invalid token", http.StatusUnauthorized)
@@ -239,6 +284,9 @@ func (s *Server) handleEvent(ev any) {
 		if !s.addPending(e.Payload) {
 			return
 		}
+		if e.Payload.SessionID != s.Target() {
+			return
+		}
 		s.hub.broadcast("permission", map[string]any{
 			"event_type": string(e.Type),
 			"request":    PermissionInfoFrom(e.Payload),
@@ -295,6 +343,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		Permissions: s.pendingRequests(),
 	}
 	state.Provider, state.Model = s.backend.AgentModel()
+	state.ContextWindow = s.backend.ContextWindow()
 
 	if target != "" {
 		sess, err := s.backend.GetSession(r.Context(), target)
@@ -318,6 +367,46 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, state)
 }
 
+func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
+	sessions, err := s.backend.ListSessions(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list sessions")
+		return
+	}
+	infos := make([]*SessionInfo, 0, len(sessions))
+	for _, sess := range sessions {
+		infos = append(infos, sessionInfoFrom(sess))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sessions":           infos,
+		"current_session_id": s.Target(),
+	})
+}
+
+func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.backend.CreateSession(r.Context(), "New Session")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create session")
+		return
+	}
+	s.backend.SelectSession(sess.ID)
+	writeJSON(w, http.StatusCreated, sessionInfoFrom(sess))
+}
+
+func (s *Server) handleSelectSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "session id is required")
+		return
+	}
+	if _, err := s.backend.GetSession(r.Context(), id); err != nil {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	s.backend.SelectSession(id)
+	writeJSON(w, http.StatusAccepted, map[string]string{"session_id": id})
+}
+
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -326,7 +415,8 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("X-Accel-Buffering", "no")
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
@@ -352,7 +442,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			flusher.Flush()
 		case <-ticker.C:
-			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
+			if _, err := io.WriteString(w, "event: ping\ndata: {}\n\n"); err != nil {
 				return
 			}
 			flusher.Flush()
@@ -423,34 +513,13 @@ func (s *Server) handlePermission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	target := s.Target()
-	s.pendingMu.Lock()
-	perm, ok := s.pending[id]
-	if ok && perm.SessionID != target {
-		ok = false
-	}
-	if ok {
-		delete(s.pending, id)
-	}
-	s.pendingMu.Unlock()
-
+	perm, ok := s.takePending(id, s.Target())
 	if !ok {
 		writeError(w, http.StatusConflict, "permission request is no longer pending")
 		return
 	}
 
-	granted := true
-	denied := false
-	switch req.Action {
-	case "allow":
-		s.backend.PermissionGrant(perm)
-	case "allow_session":
-		s.backend.PermissionGrantPersistent(perm)
-	case "deny":
-		granted = false
-		denied = true
-		s.backend.PermissionDeny(perm)
-	}
+	granted, denied := s.applyPermission(perm, req.Action)
 
 	s.hub.broadcast("permission_resolved", permission.PermissionNotification{
 		ToolCallID: perm.ToolCallID,
@@ -461,15 +530,39 @@ func (s *Server) handlePermission(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) addPending(p permission.PermissionRequest) bool {
-	s.targetMu.RLock()
-	defer s.targetMu.RUnlock()
-	if p.SessionID != s.target {
+	if p.ID == "" {
 		return false
 	}
 	s.pendingMu.Lock()
 	s.pending[p.ID] = p
 	s.pendingMu.Unlock()
 	return true
+}
+
+func (s *Server) takePending(id, sessionID string) (permission.PermissionRequest, bool) {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	perm, ok := s.pending[id]
+	if !ok || perm.SessionID != sessionID {
+		return permission.PermissionRequest{}, false
+	}
+	delete(s.pending, id)
+	return perm, true
+}
+
+func (s *Server) applyPermission(perm permission.PermissionRequest, action string) (bool, bool) {
+	switch action {
+	case "allow":
+		s.backend.PermissionGrant(perm)
+		return true, false
+	case "allow_session":
+		s.backend.PermissionGrantPersistent(perm)
+		return true, false
+	case "deny":
+		s.backend.PermissionDeny(perm)
+		return false, true
+	}
+	return false, false
 }
 
 func (s *Server) pendingRequests() []PermissionInfo {
@@ -498,8 +591,18 @@ func (s *Server) removePendingByToolCall(toolCallID string) bool {
 	return false
 }
 
+func webCookieNameFor(addr net.Addr) string {
+	if tcp, ok := addr.(*net.TCPAddr); ok {
+		return fmt.Sprintf("%s_%d", webCookieName, tcp.Port)
+	}
+	return webCookieName
+}
+
 func (s *Server) authorized(r *http.Request) bool {
-	if token, err := r.Cookie(webCookieName); err == nil && s.validToken(token.Value) {
+	if s.noToken {
+		return true
+	}
+	if token, err := r.Cookie(s.cookieName); err == nil && s.validToken(token.Value) {
 		return true
 	}
 	if token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "); token != "" && s.validToken(token) {
@@ -513,8 +616,11 @@ func (s *Server) validToken(token string) bool {
 }
 
 func (s *Server) setTokenCookie(w http.ResponseWriter) {
+	if s.noToken {
+		return
+	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     webCookieName,
+		Name:     s.cookieName,
 		Value:    s.token,
 		Path:     "/",
 		HttpOnly: true,
@@ -525,7 +631,10 @@ func (s *Server) setTokenCookie(w http.ResponseWriter) {
 func (s *Server) sameOrigin(r *http.Request) bool {
 	if origin := r.Header.Get("Origin"); origin != "" {
 		u, err := url.Parse(origin)
-		if err != nil || u.Host != r.Host || !isLoopbackHost(u.Host) {
+		if err != nil || u.Host != r.Host {
+			return false
+		}
+		if !s.noToken && !isLoopbackHost(u.Host) {
 			return false
 		}
 	}

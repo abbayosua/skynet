@@ -101,6 +101,31 @@ textarea {
   border-color: rgba(252, 211, 77, 0.35);
 }
 
+.pill-danger {
+  color: var(--danger);
+  border-color: rgba(252, 165, 165, 0.4);
+}
+
+.session-select {
+  width: 100%;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 9px 10px;
+  outline: none;
+}
+
+.session-select:focus {
+  border-color: rgba(125, 211, 252, 0.6);
+  box-shadow: 0 0 0 3px rgba(125, 211, 252, 0.12);
+}
+
+.session-action {
+  margin-top: 8px;
+  width: 100%;
+}
+
 .layout {
   flex: 1;
   display: grid;

@@ -17,6 +17,12 @@ type webMirror interface {
 	Close() error
 }
 
+// SelectSessionMsg asks the TUI to switch to another session. The web mirror
+// uses it so session changes made in the browser are reflected in the TUI.
+type SelectSessionMsg struct {
+	SessionID string
+}
+
 type appWebBackend struct {
 	app *App
 }
@@ -35,7 +41,7 @@ func (b appWebBackend) Events(ctx context.Context) <-chan any {
 					return
 				}
 				select {
-				case out <- ev:
+				case out <- ev.Payload:
 				case <-ctx.Done():
 					return
 				}
@@ -50,6 +56,24 @@ func (b appWebBackend) GetSession(ctx context.Context, sessionID string) (sessio
 		return session.Session{}, errors.New("sessions service is not available")
 	}
 	return b.app.Sessions.Get(ctx, sessionID)
+}
+
+func (b appWebBackend) ListSessions(ctx context.Context) ([]session.Session, error) {
+	if b.app.Sessions == nil {
+		return nil, errors.New("sessions service is not available")
+	}
+	return b.app.Sessions.List(ctx)
+}
+
+func (b appWebBackend) CreateSession(ctx context.Context, title string) (session.Session, error) {
+	if b.app.Sessions == nil {
+		return session.Session{}, errors.New("sessions service is not available")
+	}
+	return b.app.Sessions.Create(ctx, title)
+}
+
+func (b appWebBackend) SelectSession(sessionID string) {
+	b.app.SendEvent(SelectSessionMsg{SessionID: sessionID})
 }
 
 func (b appWebBackend) ListMessages(ctx context.Context, sessionID string) ([]message.Message, error) {
@@ -92,6 +116,13 @@ func (b appWebBackend) AgentModel() (provider, model string) {
 	return m.ModelCfg.Provider, m.ModelCfg.Model
 }
 
+func (b appWebBackend) ContextWindow() int64 {
+	if b.app.AgentCoordinator == nil {
+		return 0
+	}
+	return b.app.AgentCoordinator.Model().CatwalkCfg.ContextWindow
+}
+
 func (b appWebBackend) WorkingDir() string {
 	if b.app.config == nil {
 		return ""
@@ -111,7 +142,7 @@ func (b appWebBackend) PermissionDeny(perm permission.PermissionRequest) {
 	b.app.Permissions.Deny(perm)
 }
 
-func (app *App) StartWebServer(port int) (string, error) {
+func (app *App) StartWebServer(port int, noToken bool) (string, error) {
 	app.webMu.Lock()
 	defer app.webMu.Unlock()
 
@@ -122,7 +153,7 @@ func (app *App) StartWebServer(port int) (string, error) {
 		return "", errors.New("web port must be between 1 and 65535")
 	}
 
-	srv, err := web.Start(app.globalCtx, appWebBackend{app: app}, port)
+	srv, err := web.Start(app.globalCtx, appWebBackend{app: app}, port, noToken)
 	if err != nil {
 		return "", err
 	}

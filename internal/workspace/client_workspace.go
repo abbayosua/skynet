@@ -614,7 +614,7 @@ func (w *ClientWorkspace) TelegramSetStream(sessionID string, on bool) bool { re
 
 func (w *ClientWorkspace) TelegramSetSubagents(sessionID string, on bool) bool { return false }
 
-func (w *ClientWorkspace) WebServerStart(port int) (string, error) {
+func (w *ClientWorkspace) WebServerStart(port int, noToken bool) (string, error) {
 	return "", errors.New("web mirroring not supported in client mode")
 }
 

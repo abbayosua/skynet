@@ -164,11 +164,17 @@ Selain TUI, Skynet bisa menampilkan sesi aktif di browser lokal:
 skynet --web 8776
 ```
 
-Server hanya mendengarkan di `127.0.0.1` dan memakai token acak per proses,
-jadi tautan yang dibuka browser bersifat sementara. TUI tetap menjadi klien
-utama; browser mengikuti sesi yang sedang dibuka di TUI dan bisa melihat pesan,
-mengirim prompt, membatalkan agent, serta menyetujui atau menolak permission.
-Fitur ini hanya tersedia dalam mode lokal (bukan `SKYNET_CLIENT_SERVER=1`).
+Server hanya mendengarkan di `127.0.0.1` dan secara default memakai token acak
+per proses, jadi tautan yang dibuka browser bersifat sementara. Kalau port yang
+diminta sedang dipakai, Skynet otomatis mencoba port berikutnya
+(`8776` → `8777`). Pakai `--web-no-token` jika ingin membuka tanpa URL
+bertoken; mode ini juga menerima Host apa pun sehingga bisa dipakai lewat
+tunnel seperti Cloudflare. Hati-hati: siapa pun yang bisa menjangkau
+port/tunnel itu bisa mengendalikan agent. TUI tetap menjadi klien utama;
+browser mengikuti sesi yang sedang dibuka
+di TUI dan bisa melihat pesan, mengganti atau membuat sesi, mengirim prompt,
+membatalkan agent, serta menyetujui atau menolak permission. Fitur ini hanya
+tersedia dalam mode lokal (bukan `SKYNET_CLIENT_SERVER=1`).
 
 ### Langganan
 

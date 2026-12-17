@@ -451,8 +451,8 @@ func (w *AppWorkspace) TelegramSetSubagents(sessionID string, on bool) bool {
 	return w.app.TelegramSetSubagents(sessionID, on)
 }
 
-func (w *AppWorkspace) WebServerStart(port int) (string, error) {
-	return w.app.StartWebServer(port)
+func (w *AppWorkspace) WebServerStart(port int, noToken bool) (string, error) {
+	return w.app.StartWebServer(port, noToken)
 }
 
 func (w *AppWorkspace) WebServerStop() {

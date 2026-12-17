@@ -169,7 +169,7 @@ type Workspace interface {
 
 	// Web mirror runtime management. The server listens on loopback and
 	// follows the active session.
-	WebServerStart(port int) (string, error)
+	WebServerStart(port int, noToken bool) (string, error)
 	WebServerStop()
 	WebServerRetarget(sessionID string)
 	WebServerActive() bool

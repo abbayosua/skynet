@@ -181,8 +181,11 @@ type UI struct {
 	telegramToken string
 
 	// webPort, when non-zero, starts a loopback web mirror for the active
-	// session.
-	webPort int
+	// session. webNoToken disables the mirror token. webNoBrowser skips
+	// auto-opening a browser (API-only attachment).
+	webPort      int
+	webNoToken   bool
+	webNoBrowser bool
 
 	// pendingPermission holds the most recent permission request awaiting a
 	// decision, so it can also be answered from Telegram via /approve.
@@ -310,7 +313,7 @@ type UI struct {
 }
 
 // New creates a new instance of the [UI] model.
-func New(com *common.Common, initialSessionID string, continueLast bool, telegramToken string, webPort int) *UI {
+func New(com *common.Common, initialSessionID string, continueLast bool, telegramToken string, webPort int, webNoToken bool, webNoBrowser bool) *UI {
 	// Editor components
 	ta := textarea.New()
 	ta.SetStyles(com.Styles.Editor.Textarea)
@@ -373,6 +376,8 @@ func New(com *common.Common, initialSessionID string, continueLast bool, telegra
 		continueLastSession: continueLast,
 		telegramToken:       telegramToken,
 		webPort:             webPort,
+		webNoToken:          webNoToken,
+		webNoBrowser:        webNoBrowser,
 		skillStates:         skills.GetLatestStates(),
 	}
 
@@ -442,12 +447,14 @@ func (m *UI) startWebServer() tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		url, err := m.com.Workspace.WebServerStart(m.webPort)
+		url, err := m.com.Workspace.WebServerStart(m.webPort, m.webNoToken)
 		if err != nil {
 			return util.ReportError(err)()
 		}
-		if err := browser.OpenURL(url); err != nil {
-			slog.Warn("Failed to open web mirror in browser", "error", err)
+		if !m.webNoBrowser {
+			if err := browser.OpenURL(url); err != nil {
+				slog.Warn("Failed to open web mirror in browser", "error", err)
+			}
 		}
 		return util.NewInfoMsg("Web mirror: " + url)
 	}
@@ -581,6 +588,10 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case pubsub.Event[notify.Notification]:
 		if cmd := m.handleAgentNotification(msg.Payload); cmd != nil {
 			cmds = append(cmds, cmd)
+		}
+	case app.SelectSessionMsg:
+		if msg.SessionID != "" {
+			cmds = append(cmds, m.loadSession(msg.SessionID))
 		}
 	case loadSessionMsg:
 		if m.forceCompactMode {
