@@ -7,6 +7,7 @@ import (
 
 	"github.com/abbayosua/skynet/internal/message"
 	"github.com/abbayosua/skynet/internal/permission"
+	"github.com/abbayosua/skynet/internal/scheduler"
 	"github.com/abbayosua/skynet/internal/session"
 	"github.com/abbayosua/skynet/internal/web"
 )
@@ -128,6 +129,36 @@ func (b appWebBackend) WorkingDir() string {
 		return ""
 	}
 	return b.app.config.WorkingDir()
+}
+
+func (b appWebBackend) SetAutonomous(sessionID string, enabled bool) error {
+	if b.app.AgentCoordinator == nil {
+		return errors.New("agent coordinator is not initialized")
+	}
+	return b.app.AgentCoordinator.SetAutonomous(sessionID, enabled)
+}
+
+func (b appWebBackend) AutonomousMode() bool {
+	if b.app.AgentCoordinator == nil {
+		return false
+	}
+	return b.app.AgentCoordinator.AutonomousMode()
+}
+
+func (b appWebBackend) Routines() ([]scheduler.Routine, map[string]scheduler.RoutineState, error) {
+	if b.app.config == nil {
+		return nil, nil, errors.New("config is not available")
+	}
+	routines, err := scheduler.LoadRoutines(b.app.config.WorkingDir())
+	if err != nil {
+		return nil, nil, err
+	}
+	dataDir := b.app.config.Config().Options.DataDirectory
+	state, err := scheduler.LoadRoutineState(dataDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	return routines, state, nil
 }
 
 func (b appWebBackend) PermissionGrant(perm permission.PermissionRequest) {

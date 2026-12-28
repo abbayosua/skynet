@@ -42,6 +42,7 @@ import (
 	"github.com/abbayosua/skynet/internal/message"
 	"github.com/abbayosua/skynet/internal/oauth/copilot"
 	"github.com/abbayosua/skynet/internal/permission"
+	"github.com/abbayosua/skynet/internal/persona"
 	"github.com/abbayosua/skynet/internal/pubsub"
 	"github.com/abbayosua/skynet/internal/session"
 	"github.com/abbayosua/skynet/internal/skills"
@@ -98,6 +99,17 @@ type Coordinator interface {
 	RunAutoPilotGoal(ctx context.Context, sessionID, goal string, maxSteps int, output io.Writer) error
 	RunAutoLoop(ctx context.Context, sessionID, mission string, opts AutoLoopOptions, output io.Writer) error
 	RunAutoLoopSwarm(ctx context.Context, sessionID, mission string, opts SwarmFastOptions, output io.Writer) error
+	// SetAutonomous toggles Autonomous Mode for the given session. Enabling it
+	// creates the per-folder persona/rules/routines files if missing and
+	// auto-approves permissions for the session.
+	SetAutonomous(sessionID string, enabled bool) error
+	// AutonomousMode reports whether Autonomous Mode is currently on.
+	AutonomousMode() bool
+	// AutonomousSessionID returns the session bound to Autonomous Mode.
+	AutonomousSessionID() string
+	// SetAutonomousExtraRules sets extra rules appended to the autonomous
+	// prompt for this process (e.g. passed with --rules).
+	SetAutonomousExtraRules(rules string)
 	// SetAutoCompactTokens sets the auto-compact threshold for a session.
 	// A positive value compacts at an exact token count; zero disables
 	// custom compaction for the session (context-window default).
@@ -126,6 +138,11 @@ type coordinator struct {
 	skillTracker *skills.Tracker
 
 	readyWg errgroup.Group
+
+	autonomousMu         sync.RWMutex
+	autonomousEnabled    bool
+	autonomousSessionID  string
+	autonomousExtraRules string
 }
 
 func NewCoordinator(
@@ -238,10 +255,8 @@ func (c *coordinator) Run(ctx context.Context, sessionID string, prompt string, 
 		if cfg.Options != nil {
 			c.currentAgent.SetAnswerShortPrompt(cfg.Options.AnswerShortPrompt)
 		}
-		if p, err := coderPrompt(promptpkg.WithWorkingDir(c.cfg.WorkingDir())); err == nil {
-			if systemPrompt, err := p.Build(ctx, model.ModelCfg.Provider, model.Model.Model(), c.cfg); err == nil {
-				c.currentAgent.SetSystemPrompt(systemPrompt)
-			}
+		if systemPrompt, err := c.buildSystemPrompt(ctx, model.ModelCfg.Provider, model.Model.Model()); err == nil {
+			c.currentAgent.SetSystemPrompt(systemPrompt)
 		}
 	}
 
@@ -867,6 +882,8 @@ func (c *coordinator) buildTools(ctx context.Context, agent config.Agent, isSubA
 		tools.NewCollectAgentTool(),
 		tools.NewSourcegraphTool(nil),
 		tools.NewTodosTool(c.sessions),
+		tools.NewPersonaManageTool(c.cfg.WorkingDir()),
+		tools.NewRoutineManageTool(c.cfg.WorkingDir()),
 		tools.NewViewTool(c.lspManager, c.permissions, c.filetracker, c.skillTracker, c.cfg.WorkingDir(), c.cfg.Config().Options.SkillsPaths...),
 		tools.NewWriteTool(c.lspManager, c.permissions, c.history, c.filetracker, c.cfg.WorkingDir()),
 	)
@@ -1627,6 +1644,81 @@ func (c *coordinator) Cancel(sessionID string) {
 
 func (c *coordinator) CancelAll() {
 	c.currentAgent.CancelAll()
+}
+
+// SetAutonomous toggles Autonomous Mode. Enabling it ensures the per-folder
+// persona, rules and routines files exist and auto-approves permissions for
+// the session.
+func (c *coordinator) SetAutonomous(sessionID string, enabled bool) error {
+	if enabled {
+		if _, err := persona.EnsureAutonomousFiles(c.cfg.WorkingDir()); err != nil {
+			return fmt.Errorf("autonomous: %w", err)
+		}
+		if sessionID != "" && c.permissions != nil {
+			c.permissions.AutoApproveSession(sessionID)
+		}
+	}
+	c.autonomousMu.Lock()
+	c.autonomousEnabled = enabled
+	if sessionID != "" {
+		c.autonomousSessionID = sessionID
+	}
+	c.autonomousMu.Unlock()
+	if c.currentAgent != nil {
+		c.currentAgent.SetAutonomousMode(enabled)
+	}
+	slog.Info("Autonomous mode changed", "enabled", enabled, "session_id", sessionID)
+	return nil
+}
+
+// AutonomousMode reports whether Autonomous Mode is currently on.
+func (c *coordinator) AutonomousMode() bool {
+	c.autonomousMu.RLock()
+	defer c.autonomousMu.RUnlock()
+	return c.autonomousEnabled
+}
+
+// AutonomousSessionID returns the session bound to Autonomous Mode.
+func (c *coordinator) AutonomousSessionID() string {
+	c.autonomousMu.RLock()
+	defer c.autonomousMu.RUnlock()
+	return c.autonomousSessionID
+}
+
+// SetAutonomousExtraRules sets extra rules appended to the autonomous prompt
+// for this process (e.g. passed with --rules).
+func (c *coordinator) SetAutonomousExtraRules(rules string) {
+	c.autonomousMu.Lock()
+	c.autonomousExtraRules = rules
+	c.autonomousMu.Unlock()
+}
+
+func (c *coordinator) autonomousExtraRulesValue() string {
+	c.autonomousMu.RLock()
+	defer c.autonomousMu.RUnlock()
+	return c.autonomousExtraRules
+}
+
+// buildSystemPrompt builds the base coder prompt and appends the autonomous
+// persona/rules block when Autonomous Mode is on. With the mode off the
+// output is identical to the plain coder prompt.
+func (c *coordinator) buildSystemPrompt(ctx context.Context, provider, model string) (string, error) {
+	p, err := coderPrompt(promptpkg.WithWorkingDir(c.cfg.WorkingDir()))
+	if err != nil {
+		return "", err
+	}
+	systemPrompt, err := p.Build(ctx, provider, model, c.cfg)
+	if err != nil {
+		return "", err
+	}
+	if !c.AutonomousMode() {
+		return systemPrompt, nil
+	}
+	block, err := persona.BuildAutonomousPromptBlock(c.cfg.WorkingDir(), c.autonomousExtraRulesValue())
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(systemPrompt, "\n") + "\n\n" + block, nil
 }
 
 func (c *coordinator) ClearQueue(sessionID string) {

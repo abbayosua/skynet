@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/abbayosua/skynet/internal/message"
 	"github.com/abbayosua/skynet/internal/permission"
 	"github.com/abbayosua/skynet/internal/pubsub"
+	"github.com/abbayosua/skynet/internal/scheduler"
 	"github.com/abbayosua/skynet/internal/session"
 	"github.com/stretchr/testify/require"
 )
@@ -34,6 +36,10 @@ type fakeBackend struct {
 	ready         bool
 	busy          bool
 	contextWindow int64
+	autoMu        sync.Mutex
+	autonomous    bool
+	routines      []scheduler.Routine
+	routineState  map[string]scheduler.RoutineState
 }
 
 func newFakeBackend() *fakeBackend {
@@ -103,6 +109,23 @@ func (f *fakeBackend) AgentModel() (string, string) { return "test-provider", "t
 func (f *fakeBackend) ContextWindow() int64 { return f.contextWindow }
 
 func (f *fakeBackend) WorkingDir() string { return "/tmp/project" }
+
+func (f *fakeBackend) SetAutonomous(sessionID string, enabled bool) error {
+	f.autoMu.Lock()
+	f.autonomous = enabled
+	f.autoMu.Unlock()
+	return nil
+}
+
+func (f *fakeBackend) AutonomousMode() bool {
+	f.autoMu.Lock()
+	defer f.autoMu.Unlock()
+	return f.autonomous
+}
+
+func (f *fakeBackend) Routines() ([]scheduler.Routine, map[string]scheduler.RoutineState, error) {
+	return f.routines, f.routineState, nil
+}
 
 func (f *fakeBackend) PermissionGrant(p permission.PermissionRequest) { f.grantCh <- p }
 
@@ -468,4 +491,80 @@ func TestIndexAndAssets(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Contains(t, resp.Header.Get("Content-Type"), "javascript")
 	_ = resp.Body.Close()
+}
+
+func TestAutonomousAndRoutinesEndpoints(t *testing.T) {
+	t.Parallel()
+
+	_, backend, base, cookie := startTestServer(t)
+	backend.routines = []scheduler.Routine{{
+		Name:     "morning",
+		Schedule: "0 9 * * *",
+		Prompt:   "do it",
+	}}
+	backend.routineState = map[string]scheduler.RoutineState{
+		"morning": {RunCount: 2, LastResult: "ok"},
+	}
+
+	client := &http.Client{}
+	post := func(path, body string) *http.Response {
+		req, err := http.NewRequest(http.MethodPost, base+path, strings.NewReader(body))
+		require.NoError(t, err)
+		req.AddCookie(cookie)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		return resp
+	}
+	get := func(path string) *http.Response {
+		req, err := http.NewRequest(http.MethodGet, base+path, nil)
+		require.NoError(t, err)
+		req.AddCookie(cookie)
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		return resp
+	}
+
+	resp := post("/api/autonomous", `{"enabled":true}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	_ = resp.Body.Close()
+	require.True(t, backend.AutonomousMode())
+
+	resp = post("/api/autonomous", `{"enabled":false}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	_ = resp.Body.Close()
+	require.False(t, backend.AutonomousMode())
+
+	resp = post("/api/autonomous", `not-json`)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	_ = resp.Body.Close()
+
+	resp = post("/api/autonomous", `{"enabled":true}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	_ = resp.Body.Close()
+
+	resp = get("/api/state")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var state State
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&state))
+	_ = resp.Body.Close()
+	require.True(t, state.Autonomous)
+
+	resp = get("/api/routines")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var routinesResp struct {
+		Path       string                            `json:"path"`
+		Routines   []scheduler.Routine               `json:"routines"`
+		State      map[string]scheduler.RoutineState `json:"state"`
+		Autonomous bool                              `json:"autonomous"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&routinesResp))
+	_ = resp.Body.Close()
+	require.True(t, routinesResp.Autonomous)
+	require.Len(t, routinesResp.Routines, 1)
+	require.Equal(t, "morning", routinesResp.Routines[0].Name)
+	require.Equal(t, "0 9 * * *", routinesResp.Routines[0].Schedule)
+	require.Equal(t, 2, routinesResp.State["morning"].RunCount)
+	require.Equal(t, "ok", routinesResp.State["morning"].LastResult)
+	require.Contains(t, routinesResp.Path, ".agents")
 }

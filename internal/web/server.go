@@ -25,6 +25,7 @@ import (
 	"github.com/abbayosua/skynet/internal/message"
 	"github.com/abbayosua/skynet/internal/permission"
 	"github.com/abbayosua/skynet/internal/pubsub"
+	"github.com/abbayosua/skynet/internal/scheduler"
 	"github.com/abbayosua/skynet/internal/session"
 )
 
@@ -121,6 +122,8 @@ func Start(ctx context.Context, backend Backend, port int, noToken bool) (*Serve
 	s.mux.HandleFunc("GET /api/events", s.handleEvents)
 	s.mux.HandleFunc("POST /api/prompt", s.handlePrompt)
 	s.mux.HandleFunc("POST /api/cancel", s.handleCancel)
+	s.mux.HandleFunc("POST /api/autonomous", s.handleAutonomous)
+	s.mux.HandleFunc("GET /api/routines", s.handleRoutines)
 	s.mux.HandleFunc("POST /api/permissions/{id}", s.handlePermission)
 	s.mux.HandleFunc("GET /", s.handleIndex)
 	s.registerV1Routes()
@@ -344,6 +347,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	state.Provider, state.Model = s.backend.AgentModel()
 	state.ContextWindow = s.backend.ContextWindow()
+	state.Autonomous = s.backend.AutonomousMode()
 
 	if target != "" {
 		sess, err := s.backend.GetSession(r.Context(), target)
@@ -494,6 +498,47 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 	}
 	s.backend.Cancel(target)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAutonomous(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	target := s.Target()
+	if target == "" {
+		writeError(w, http.StatusConflict, "no active session")
+		return
+	}
+	if err := s.backend.SetAutonomous(target, req.Enabled); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.hub.broadcast("autonomous", map[string]bool{"enabled": req.Enabled})
+	writeJSON(w, http.StatusOK, map[string]bool{"autonomous": req.Enabled})
+}
+
+func (s *Server) handleRoutines(w http.ResponseWriter, r *http.Request) {
+	routines, state, err := s.backend.Routines()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if routines == nil {
+		routines = []scheduler.Routine{}
+	}
+	if state == nil {
+		state = map[string]scheduler.RoutineState{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"path":       scheduler.RoutinesPath(s.backend.WorkingDir()),
+		"routines":   routines,
+		"state":      state,
+		"autonomous": s.backend.AutonomousMode(),
+	})
 }
 
 func (s *Server) handlePermission(w http.ResponseWriter, r *http.Request) {

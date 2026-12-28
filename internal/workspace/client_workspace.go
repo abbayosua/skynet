@@ -180,6 +180,16 @@ func (w *ClientWorkspace) AgentAutoPilot(ctx context.Context, sessionID, goal st
 	return errors.New("autopilot is not supported in client mode")
 }
 
+// AgentSetAutonomous toggles Autonomous Mode (local mode only).
+func (w *ClientWorkspace) AgentSetAutonomous(sessionID string, enabled bool) error {
+	return errors.New("autonomous mode is not supported in client mode")
+}
+
+// AgentAutonomousMode reports whether Autonomous Mode is on (local mode only).
+func (w *ClientWorkspace) AgentAutonomousMode() bool {
+	return false
+}
+
 func (w *ClientWorkspace) AgentCancel(sessionID string) {
 	_ = w.client.CancelAgentSession(context.Background(), w.workspaceID(), sessionID)
 }

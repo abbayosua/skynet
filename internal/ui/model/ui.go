@@ -116,6 +116,12 @@ type openEditorMsg struct {
 	Text string
 }
 
+// autonomousToggledMsg reports the result of toggling Autonomous Mode.
+type autonomousToggledMsg struct {
+	enabled bool
+	err     error
+}
+
 type (
 	// cancelTimerExpiredMsg is sent when the cancel timer expires.
 	cancelTimerExpiredMsg struct{}
@@ -1209,6 +1215,18 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case creditsUpdatedMsg:
 		m.hyperCredits = &msg.credits
+	case autonomousToggledMsg:
+		if msg.err != nil {
+			cmds = append(cmds, util.ReportError(msg.err))
+			break
+		}
+		m.status.SetAutonomous(msg.enabled)
+		if msg.enabled {
+			m.status.SetInfoMsg(util.NewInfoMsg("Autonomous mode ON — auto-approve permissions, auto-continue until DONE"))
+		} else {
+			m.status.SetInfoMsg(util.NewInfoMsg("Autonomous mode OFF"))
+		}
+		cmds = append(cmds, clearInfoMsgCmd(DefaultStatusTTL))
 	case util.InfoMsg:
 		if msg.Type == util.InfoTypeError {
 			slog.Error("Error reported", "error", msg.Msg)
@@ -1701,6 +1719,9 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 		m.com.Workspace.PermissionSetSkipRequests(yolo)
 		m.setEditorPrompt(yolo)
 		m.dialog.CloseDialog(dialog.CommandsID)
+	case dialog.ActionToggleAutonomous:
+		m.dialog.CloseDialog(dialog.CommandsID)
+		cmds = append(cmds, m.toggleAutonomousCmd(""))
 	case dialog.ActionToggleRalphLoop:
 		m.dialog.CloseDialog(dialog.CommandsID)
 		cmds = append(cmds, func() tea.Msg {
@@ -3682,6 +3703,9 @@ func (m *UI) sendMessage(content string, attachments ...message.Attachment) tea.
 	// Slash commands run a built-in action, a custom command, or a skill
 	// instead of sending the raw prompt to the agent.
 	if name, args, ok := commands.ParseSlash(content); ok {
+		if name == "autonomous" {
+			return m.toggleAutonomousCmd(args)
+		}
 		if name == "autopilot" {
 			if args == "" {
 				return util.ReportError(fmt.Errorf("usage: /autopilot <goal>"))
@@ -3946,6 +3970,45 @@ func (m *UI) openAutopilotDialog() tea.Cmd {
 	dia, cmd := dialog.NewAutopilot(m.com)
 	m.dialog.OpenDialog(dia)
 	return cmd
+}
+
+// toggleAutonomousCmd turns Autonomous Mode on/off for the active session.
+// With args it accepts on|off|status; with no args it toggles.
+func (m *UI) toggleAutonomousCmd(args string) tea.Cmd {
+	if m.com.Workspace == nil {
+		return util.ReportError(errors.New("workspace is not available"))
+	}
+	current := m.com.Workspace.AgentAutonomousMode()
+	arg := strings.ToLower(strings.TrimSpace(args))
+
+	var enabled bool
+	switch arg {
+	case "":
+		enabled = !current
+	case "on", "enable", "start":
+		enabled = true
+	case "off", "disable", "stop":
+		enabled = false
+	case "status":
+		state := "OFF"
+		if current {
+			state = "ON"
+		}
+		return func() tea.Msg { return util.NewInfoMsg("Autonomous mode: " + state) }
+	default:
+		return util.ReportError(fmt.Errorf("usage: /autonomous [on|off|status]"))
+	}
+
+	if !m.hasSession() {
+		return util.ReportError(errors.New("no active session - send a message first"))
+	}
+	sessionID := m.session.ID
+	return func() tea.Msg {
+		if err := m.com.Workspace.AgentSetAutonomous(sessionID, enabled); err != nil {
+			return autonomousToggledMsg{enabled: enabled, err: err}
+		}
+		return autonomousToggledMsg{enabled: enabled}
+	}
 }
 
 // openAdviseDialog opens the opencode-advise focus input dialog.

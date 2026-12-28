@@ -78,6 +78,10 @@ type Workspace interface {
 	AgentRun(ctx context.Context, sessionID, prompt string, attachments ...message.Attachment) error
 	AgentAdvise(ctx context.Context, sessionID, question string) error
 	AgentAutoPilot(ctx context.Context, sessionID, goal string, maxSteps int) error
+	// AgentSetAutonomous toggles Autonomous Mode for a session.
+	AgentSetAutonomous(sessionID string, enabled bool) error
+	// AgentAutonomousMode reports whether Autonomous Mode is on.
+	AgentAutonomousMode() bool
 	AgentCancel(sessionID string)
 	AgentIsBusy() bool
 	AgentIsSessionBusy(sessionID string) bool

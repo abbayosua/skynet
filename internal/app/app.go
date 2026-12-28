@@ -91,8 +91,9 @@ type App struct {
 	webMu     sync.Mutex
 	webServer webMirror
 
-	Scheduler  *scheduler.Scheduler
-	tuiProgram *tea.Program
+	Scheduler     *scheduler.Scheduler
+	RoutineRunner *RoutineRunner
+	tuiProgram    *tea.Program
 }
 
 // telegramSession holds an in-memory Telegram bot. The token is never
@@ -265,6 +266,20 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore) (*App, er
 	})
 	app.Scheduler.Start()
 
+	// Autonomous routines: read .agents/routines.yaml from the project folder
+	// and fire them only while Autonomous Mode is on.
+	app.RoutineRunner = NewRoutineRunner(
+		func() routineAgent {
+			if app.AgentCoordinator == nil {
+				return nil
+			}
+			return app.AgentCoordinator
+		},
+		store.WorkingDir(),
+		cfg.Options.DataDirectory,
+	)
+	app.RoutineRunner.Start(ctx)
+
 	// Check for updates in the background.
 	go app.checkForUpdates(ctx)
 
@@ -277,6 +292,12 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore) (*App, er
 		app.cleanupFuncs,
 		func(context.Context) error { return db.Release(dataDir) },
 		func(ctx context.Context) error { return mcp.Close(ctx) },
+		func(context.Context) error {
+			if app.RoutineRunner != nil {
+				app.RoutineRunner.Stop()
+			}
+			return nil
+		},
 	)
 
 	// TODO: remove the concept of agent config, most likely.

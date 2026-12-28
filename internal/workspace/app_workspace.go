@@ -118,6 +118,23 @@ func (w *AppWorkspace) AgentAutoPilot(ctx context.Context, sessionID, goal strin
 	return w.app.AgentCoordinator.RunAutoPilotGoal(ctx, sessionID, goal, maxSteps, nil)
 }
 
+// AgentSetAutonomous toggles Autonomous Mode. Enabling creates the folder
+// persona/rules/routines files if missing and auto-approves the session.
+func (w *AppWorkspace) AgentSetAutonomous(sessionID string, enabled bool) error {
+	if w.app.AgentCoordinator == nil {
+		return errors.New("agent coordinator not initialized")
+	}
+	return w.app.AgentCoordinator.SetAutonomous(sessionID, enabled)
+}
+
+// AgentAutonomousMode reports whether Autonomous Mode is on.
+func (w *AppWorkspace) AgentAutonomousMode() bool {
+	if w.app.AgentCoordinator == nil {
+		return false
+	}
+	return w.app.AgentCoordinator.AutonomousMode()
+}
+
 func (w *AppWorkspace) AgentCancel(sessionID string) {
 	if w.app.AgentCoordinator != nil {
 		w.app.AgentCoordinator.Cancel(sessionID)

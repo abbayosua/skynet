@@ -828,6 +828,8 @@ func allToolNames() []string {
 		"sourcegraph",
 		"team",
 		"todos",
+		"persona_manage",
+		"routine_manage",
 		"view",
 		"write",
 		"list_mcp_resources",

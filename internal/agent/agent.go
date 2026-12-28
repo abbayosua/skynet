@@ -103,6 +103,9 @@ type SessionAgent interface {
 	SetModels(large Model, small Model)
 	SetTools(tools []fantasy.AgentTool)
 	SetSystemPrompt(systemPrompt string)
+	// SetAutonomousMode toggles autonomous mode (auto-continuation after each
+	// turn until a completion marker is emitted).
+	SetAutonomousMode(enabled bool)
 	Cancel(sessionID string)
 	CancelAll()
 	IsSessionBusy(sessionID string) bool
@@ -160,6 +163,7 @@ type sessionAgent struct {
 	notify            pubsub.Publisher[notify.Notification]
 	answerShort       *csync.Value[bool]
 	answerShortPrompt *csync.Value[string]
+	autonomous        *csync.Value[bool]
 
 	messageQueue   *csync.Map[string, []SessionAgentCall]
 	activeRequests *csync.Map[string, context.CancelFunc]
@@ -212,6 +216,7 @@ func NewSessionAgent(
 		ralphLoop:           newRalphLoopState(opts.RalphLoop),
 		answerShort:         csync.NewValue(opts.AnswerShort),
 		answerShortPrompt:   csync.NewValue(opts.AnswerShortPrompt),
+		autonomous:          csync.NewValue(false),
 		currentActivity:     csync.NewMap[string, string](),
 	}
 }
@@ -880,6 +885,7 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (*fantasy
 
 	// Ralph Loop: auto-continuation until task completion.
 	// Active when configured, or when triggered via /ralph-loop command.
+	continuedByRalph := false
 	ralphEnabled := a.ralphLoop != nil && !call.NonInteractive &&
 		(a.ralphLoop.config.Enabled || call.EnableRalphLoop)
 	if ralphEnabled {
@@ -904,7 +910,20 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (*fantasy
 			}
 			existing = append([]SessionAgentCall{continueCall}, existing...)
 			a.messageQueue.Set(call.SessionID, existing)
+			continuedByRalph = true
 		}
+	}
+
+	// Autonomous mode: auto-continue after every completed turn until the
+	// model emits a DONE/BLOCKED marker or the user turns the mode off.
+	// User messages already in the queue stay ahead of the continuation.
+	if !continuedByRalph && !call.NonInteractive && a.autonomous.Get() &&
+		!autoContinueDisabled(ctx) && shouldContinueAutonomous(result) {
+		continueCall := call
+		continueCall.Prompt = AutonomousContinuePrompt
+		existing, _ := a.messageQueue.Get(call.SessionID)
+		existing = append(existing, continueCall)
+		a.messageQueue.Set(call.SessionID, existing)
 	}
 
 	queuedMessages, ok := a.messageQueue.Get(call.SessionID)
@@ -1642,6 +1661,11 @@ func (a *sessionAgent) SetAnswerShortPrompt(prompt string) {
 
 func (a *sessionAgent) AnswerShortPrompt() string {
 	return a.answerShortPrompt.Get()
+}
+
+// SetAutonomousMode toggles autonomous auto-continuation for this agent.
+func (a *sessionAgent) SetAutonomousMode(enabled bool) {
+	a.autonomous.Set(enabled)
 }
 
 // SetAutoCompactTokens sets the auto-compact threshold for a single

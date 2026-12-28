@@ -20,6 +20,7 @@ type State struct {
 	Permissions   []PermissionInfo `json:"permissions"`
 	Busy          bool             `json:"busy"`
 	AgentReady    bool             `json:"agent_ready"`
+	Autonomous    bool             `json:"autonomous"`
 	Provider      string           `json:"provider,omitempty"`
 	Model         string           `json:"model,omitempty"`
 	ContextWindow int64            `json:"context_window,omitempty"`

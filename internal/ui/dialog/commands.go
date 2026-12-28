@@ -557,6 +557,13 @@ func (c *Commands) defaultCommands() []*CommandItem {
 	// Add scheduler.
 	commands = append(commands, NewCommandItem(c.com.Styles, "scheduler", "Scheduled Jobs", "", ActionOpenDialog{SchedulerID}))
 
+	// Add autonomous mode toggle.
+	autonomousLabel := "Enable Autonomous Mode"
+	if c.com.Workspace != nil && c.com.Workspace.AgentAutonomousMode() {
+		autonomousLabel = "Disable Autonomous Mode"
+	}
+	commands = append(commands, NewCommandItem(c.com.Styles, "toggle_autonomous", autonomousLabel, "", ActionToggleAutonomous{}))
+
 	if c.hasSession {
 		commands = append(commands, NewCommandItem(c.com.Styles, "opencode_advise", "opencode-advise", "", ActionOpenDialog{DialogID: AdviseID}))
 	}

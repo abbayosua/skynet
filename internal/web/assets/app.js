@@ -13,6 +13,10 @@
     workingDir: "",
     agentStatus: "idle",
     connection: "connecting",
+    autonomous: false,
+    routines: [],
+    routinesState: {},
+    routinesPath: "",
   };
 
   const el = {
@@ -27,6 +31,9 @@
     todos: document.getElementById("todo-list"),
     sessionSelect: document.getElementById("session-select"),
     newSession: document.getElementById("new-session"),
+    autonomousToggle: document.getElementById("autonomous-toggle"),
+    routines: document.getElementById("routines"),
+    routinesPath: document.getElementById("routines-path"),
     permissionPanel: document.getElementById("permission-panel"),
     permissions: document.getElementById("permissions"),
     prompt: document.getElementById("prompt"),
@@ -139,6 +146,7 @@
       state.model = data.model || "";
       state.contextWindow = data.context_window || 0;
       state.workingDir = data.working_dir || "";
+      state.autonomous = !!data.autonomous;
 
       state.messages.clear();
       (data.messages || []).forEach(function (message) {
@@ -177,6 +185,7 @@
       renderHeader();
       loadState();
       loadSessions();
+      loadRoutines();
     };
     eventSource.onmessage = noteSSEEvent;
     eventSource.addEventListener("ping", function () {
@@ -283,6 +292,18 @@
       renderPermissions();
       window.setTimeout(loadState, 150);
     });
+
+    eventSource.addEventListener("autonomous", function (event) {
+      noteSSEEvent();
+      const data = parseEvent(event);
+      if (!data) {
+        return;
+      }
+      state.autonomous = !!data.enabled;
+      renderAutonomous();
+      loadRoutines();
+      window.setTimeout(loadState, 150);
+    });
   }
 
   function parseEvent(event) {
@@ -301,6 +322,8 @@
     renderPermissions();
     renderStatus();
     renderComposer();
+    renderAutonomous();
+    renderRoutines();
   }
 
   function renderHeader() {
@@ -440,6 +463,95 @@
       status = "working";
     }
     el.agentStatus.textContent = status;
+  }
+
+  function renderAutonomous() {
+    if (!el.autonomousToggle) {
+      return;
+    }
+    el.autonomousToggle.textContent = state.autonomous ? "autonomous: on" : "autonomous: off";
+    el.autonomousToggle.classList.toggle("pill-autonomous-on", state.autonomous);
+    el.autonomousToggle.disabled = !state.session || !state.agentReady;
+  }
+
+  async function toggleAutonomous() {
+    if (!state.session) {
+      showToast("No active session");
+      return;
+    }
+    const next = !state.autonomous;
+    el.autonomousToggle.disabled = true;
+    try {
+      await api("/api/autonomous", {
+        method: "POST",
+        body: JSON.stringify({ enabled: next }),
+      });
+      state.autonomous = next;
+      renderAutonomous();
+      showToast(next ? "Autonomous mode ON" : "Autonomous mode OFF");
+    } catch (err) {
+      showToast("Autonomous toggle failed: " + err.message);
+      renderAutonomous();
+    }
+  }
+
+  async function loadRoutines() {
+    try {
+      const data = await api("/api/routines");
+      state.routines = data.routines || [];
+      state.routinesState = data.state || {};
+      state.routinesPath = data.path || "";
+      state.autonomous = !!data.autonomous;
+      renderAutonomous();
+      renderRoutines();
+    } catch (err) {
+      // Silent: routines are optional.
+    }
+  }
+
+  function renderRoutines() {
+    if (!el.routines) {
+      return;
+    }
+    if (el.routinesPath) {
+      el.routinesPath.textContent = state.routinesPath;
+      el.routinesPath.title = state.routinesPath;
+    }
+    el.routines.replaceChildren();
+    if (!state.routines.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      empty.textContent = "No routines configured.";
+      el.routines.append(empty);
+      return;
+    }
+    state.routines.forEach(function (routine) {
+      const row = document.createElement("div");
+      const enabled = routine.enabled === undefined ? true : !!routine.enabled;
+      row.className = "todo " + (enabled ? "todo-in_progress" : "todo-completed");
+
+      const dot = document.createElement("span");
+      dot.className = "todo-dot";
+
+      const text = document.createElement("span");
+      const stateEntry = state.routinesState && state.routinesState[routine.name];
+      const parts = [routine.name, routine.schedule];
+      if (!enabled) {
+        parts.push("paused");
+      }
+      if (stateEntry && stateEntry.last_run_at) {
+        parts.push("last: " + formatTime(Math.floor(new Date(stateEntry.last_run_at).getTime() / 1000)));
+      }
+      if (stateEntry && stateEntry.last_result) {
+        parts.push(stateEntry.last_result);
+      }
+      text.textContent = parts.join(" · ");
+      if (routine.prompt) {
+        row.title = routine.prompt;
+      }
+      row.append(dot, text);
+      el.routines.append(row);
+    });
   }
 
   function renderTodos() {
@@ -763,6 +875,9 @@
 
   el.send.addEventListener("click", sendPrompt);
   el.cancel.addEventListener("click", cancelAgent);
+  if (el.autonomousToggle) {
+    el.autonomousToggle.addEventListener("click", toggleAutonomous);
+  }
   el.sessionSelect.addEventListener("change", selectSession);
   el.newSession.addEventListener("click", createSession);
   el.prompt.addEventListener("keydown", function (event) {

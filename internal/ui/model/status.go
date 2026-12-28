@@ -18,11 +18,12 @@ const DefaultStatusTTL = 5 * time.Second
 
 // Status is the status bar and help model.
 type Status struct {
-	com      *common.Common
-	hideHelp bool
-	help     help.Model
-	helpKm   help.KeyMap
-	msg      util.InfoMsg
+	com        *common.Common
+	hideHelp   bool
+	autonomous bool
+	help       help.Model
+	helpKm     help.KeyMap
+	msg        util.InfoMsg
 }
 
 // NewStatus creates a new status bar and help model.
@@ -67,10 +68,20 @@ func (s *Status) SetHideHelp(hideHelp bool) {
 	s.hideHelp = hideHelp
 }
 
+// SetAutonomous sets whether the AUTONOMOUS badge is shown.
+func (s *Status) SetAutonomous(enabled bool) {
+	s.autonomous = enabled
+}
+
 // Draw draws the status bar onto the screen.
 func (s *Status) Draw(scr uv.Screen, area uv.Rectangle) {
 	if !s.hideHelp {
-		helpView := s.com.Styles.Status.Help.Render(s.help.View(s.helpKm))
+		helpView := s.help.View(s.helpKm)
+		if s.autonomous {
+			badge := s.com.Styles.Status.InfoIndicator.Render("◆ AUTONOMOUS") + " "
+			helpView = badge + helpView
+		}
+		helpView = s.com.Styles.Status.Help.Render(helpView)
 		uv.NewStyledString(helpView).Draw(scr, area)
 	}
 

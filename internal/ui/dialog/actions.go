@@ -78,6 +78,7 @@ type (
 		Goal     string
 		MaxSteps int
 	}
+	ActionToggleAutonomous struct{}
 	// ActionAdvise asks the external advisor CLI for feedback on the session.
 	ActionAdvise struct {
 		Question string

@@ -78,6 +78,7 @@ func init() {
 		scheduleCmd,
 		autopilotCmd,
 		autoLoopCmd,
+		autonomousCmd,
 	)
 }
 

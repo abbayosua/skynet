@@ -17,6 +17,7 @@
     </div>
     <div class="topmeta">
       <span id="connection" class="pill pill-warn">connecting</span>
+      <button id="autonomous-toggle" class="pill pill-autonomous" type="button" title="Toggle Autonomous Mode">autonomous: off</button>
       <span id="context" class="pill hidden"></span>
       <span id="model" class="pill hidden"></span>
       <span id="provider" class="pill hidden"></span>
@@ -38,6 +39,12 @@
         <h2>Status</h2>
         <div id="agent-status" class="status">idle</div>
         <div id="todo-list" class="todos"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Routines</h2>
+        <div id="routines-path" class="permission-desc"></div>
+        <div id="routines" class="todos"></div>
       </section>
 
       <section id="permission-panel" class="panel hidden">

@@ -106,6 +106,17 @@ textarea {
   border-color: rgba(252, 165, 165, 0.4);
 }
 
+.pill-autonomous {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.pill-autonomous-on {
+  color: var(--accent-2);
+  border-color: rgba(167, 243, 208, 0.45);
+  background: rgba(167, 243, 208, 0.08);
+}
+
 .session-select {
   width: 100%;
   border: 1px solid var(--border);

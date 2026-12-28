@@ -5,6 +5,7 @@ import (
 
 	"github.com/abbayosua/skynet/internal/message"
 	"github.com/abbayosua/skynet/internal/permission"
+	"github.com/abbayosua/skynet/internal/scheduler"
 	"github.com/abbayosua/skynet/internal/session"
 )
 
@@ -22,6 +23,9 @@ type Backend interface {
 	AgentModel() (provider, model string)
 	ContextWindow() int64
 	WorkingDir() string
+	SetAutonomous(sessionID string, enabled bool) error
+	AutonomousMode() bool
+	Routines() ([]scheduler.Routine, map[string]scheduler.RoutineState, error)
 	PermissionGrant(permission.PermissionRequest)
 	PermissionGrantPersistent(permission.PermissionRequest)
 	PermissionDeny(permission.PermissionRequest)
